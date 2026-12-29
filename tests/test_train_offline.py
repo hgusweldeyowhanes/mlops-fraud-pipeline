@@ -1,0 +1,14 @@
+from pathlib import Path
+
+from services.trainer.train import train_and_register
+
+
+def test_offline_train(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARTIFACTS_DIR", str(tmp_path))
+    import services.trainer.train as train_mod
+
+    train_mod.ARTIFACTS = Path(tmp_path)
+    meta = train_and_register(offline=True)
+    assert (tmp_path / "model.joblib").exists()
+    assert (tmp_path / "reference_stats.json").exists()
+    assert meta["metrics"]["roc_auc"] > 0.5
