@@ -2,20 +2,26 @@
 from __future__ import annotations
 
 import math
-from typing import Dict, Optional
+from typing import Dict
 
 from shared.schemas import (
     FEATURE_COLUMNS,
     HIGH_RISK_COUNTRIES,
+    MERCHANT_RISK,
     FeatureVector,
     TransactionEvent,
 )
 
 
-def _merchant_one_hot(category: str) -> Dict[str, float]:
+def _merchant_bucket(category: str) -> str:
     cat = (category or "other").lower()
     if cat not in {"electronics", "travel", "grocery"}:
-        cat = "other"
+        return "other"
+    return cat
+
+
+def _merchant_one_hot(category: str) -> Dict[str, float]:
+    cat = _merchant_bucket(category)
     return {
         "merchant_electronics": 1.0 if cat == "electronics" else 0.0,
         "merchant_travel": 1.0 if cat == "travel" else 0.0,
@@ -32,10 +38,13 @@ def build_features(
     user_avg_amount_24h: float = 0.0,
 ) -> FeatureVector:
     hour = event.hour
+    amount = float(event.amount)
+    avg_24h = float(user_avg_amount_24h) if user_avg_amount_24h else amount
+    merchant = (event.merchant_category or "other").lower()
     return FeatureVector(
         user_id=event.user_id,
-        amount=float(event.amount),
-        amount_log=math.log1p(max(0.0, float(event.amount))),
+        amount=amount,
+        amount_log=math.log1p(max(0.0, amount)),
         device_risk=float(event.device_risk),
         hour_sin=math.sin(2 * math.pi * hour / 24.0),
         hour_cos=math.cos(2 * math.pi * hour / 24.0),
@@ -43,6 +52,10 @@ def build_features(
         user_txn_count_1h=float(user_txn_count_1h),
         user_amount_sum_1h=float(user_amount_sum_1h),
         user_avg_amount_24h=float(user_avg_amount_24h),
+        amount_to_avg_ratio=float(amount / max(avg_24h, 1.0)),
+        night_txn=1.0 if hour < 5 or hour > 22 else 0.0,
+        high_velocity=1.0 if user_txn_count_1h >= 6 else 0.0,
+        merchant_risk=float(MERCHANT_RISK.get(merchant, MERCHANT_RISK["other"])),
         ts=event.ts,
         **_merchant_one_hot(event.merchant_category),
     )
