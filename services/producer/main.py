@@ -20,6 +20,7 @@ def _sample_event(fraud_boost: float = 0.0) -> TransactionEvent:
     amount = abs(random.gauss(80, 60))
     if random.random() < 0.08 + fraud_boost:
         amount = abs(random.gauss(900, 250))
+    amount = max(0.01, amount)
     device_risk = min(1.0, max(0.0, random.betavariate(2, 5) + fraud_boost))
     hour = random.randint(0, 23)
     if random.random() < 0.1 + fraud_boost:
@@ -40,20 +41,44 @@ def _sample_event(fraud_boost: float = 0.0) -> TransactionEvent:
     return event
 
 
+def _scheduled_boost(base: float, sent: int, drift_after: int, drift_max: float) -> float:
+    if sent < drift_after or drift_max <= 0:
+        return base
+    ramp = min(1.0, (sent - drift_after) / max(1, drift_after))
+    return min(1.0, base + drift_max * ramp)
+
+
 def main() -> None:
     metrics_port = int(os.getenv("METRICS_PORT", "9101"))
     rate = float(os.getenv("PRODUCER_RATE", "5"))
     fraud_boost = float(os.getenv("FRAUD_BOOST", "0.0"))
+    drift_after = int(os.getenv("DRIFT_AFTER_EVENTS", "250"))
+    drift_max = float(os.getenv("DRIFT_BOOST_MAX", "0.22"))
     serve_metrics(metrics_port)
 
-    ensure_topics([settings.topic_transactions, settings.topic_predictions, settings.topic_retrain])
+    ensure_topics(
+        [
+            settings.topic_transactions,
+            settings.topic_predictions,
+            settings.topic_retrain,
+            settings.topic_dlq,
+            settings.topic_feedback,
+        ]
+    )
     producer = make_producer()
-    print(f"producer started rate={rate}/s fraud_boost={fraud_boost}", flush=True)
+    sent = 0
+    print(
+        f"producer started rate={rate}/s fraud_boost={fraud_boost} "
+        f"drift_after={drift_after} drift_max={drift_max}",
+        flush=True,
+    )
     while True:
-        event = _sample_event(fraud_boost=fraud_boost)
+        boost = _scheduled_boost(fraud_boost, sent, drift_after, drift_max)
+        event = _sample_event(fraud_boost=boost)
         publish(producer, settings.topic_transactions, event.model_dump(mode="json"), key=event.user_id)
         TRANSACTIONS_IN.inc()
         producer.flush(1)
+        sent += 1
         time.sleep(max(0.05, 1.0 / rate))
 
 
