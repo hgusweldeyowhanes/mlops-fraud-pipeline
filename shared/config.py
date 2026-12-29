@@ -12,9 +12,15 @@ class Settings(BaseSettings):
     topic_transactions: str = "transactions"
     topic_predictions: str = "predictions"
     topic_retrain: str = "retrain"
+    topic_dlq: str = "transactions_dlq"
+    topic_feedback: str = "feedback"
     psi_threshold: float = 0.25
+    ks_threshold: float = 0.20
     retrain_cooldown_sec: int = 120
     serving_url: str = "http://serving:8080"
+    review_threshold: float = 0.35
+    block_threshold: float = 0.70
+    champion_auc_tolerance: float = 0.02
 
 
 settings = Settings()
