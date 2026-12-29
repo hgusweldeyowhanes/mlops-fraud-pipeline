@@ -1,0 +1,29 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: serving
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["serving:8080"]
+
+  - job_name: producer
+    static_configs:
+      - targets: ["producer:9101"]
+
+  - job_name: stream-processor
+    static_configs:
+      - targets: ["stream-processor:9102"]
+
+  - job_name: feature-store-api
+    static_configs:
+      - targets: ["feature-store-api:9103"]
+
+  - job_name: trainer
+    static_configs:
+      - targets: ["trainer:9104"]
+
+  - job_name: drift-monitor
+    static_configs:
+      - targets: ["drift-monitor:9105"]
