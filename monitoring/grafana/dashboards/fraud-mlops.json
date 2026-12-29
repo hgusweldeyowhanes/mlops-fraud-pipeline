@@ -47,21 +47,20 @@
     },
     {
       "type": "timeseries",
-      "title": "Drift PSI",
+      "title": "Drift PSI / KS / score PSI",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
       "id": 4,
       "targets": [
-        {
-          "expr": "mlops_drift_psi",
-          "legendFormat": "psi"
-        }
+        { "expr": "mlops_drift_psi", "legendFormat": "psi" },
+        { "expr": "mlops_drift_ks", "legendFormat": "ks" },
+        { "expr": "mlops_score_psi", "legendFormat": "score_psi" }
       ],
       "datasource": { "type": "prometheus", "uid": "prometheus" }
     },
     {
       "type": "stat",
       "title": "Live fraud rate",
-      "gridPos": { "h": 4, "w": 8, "x": 0, "y": 16 },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 16 },
       "id": 5,
       "targets": [
         {
@@ -74,12 +73,38 @@
     {
       "type": "stat",
       "title": "Retrain triggers",
-      "gridPos": { "h": 4, "w": 8, "x": 8, "y": 16 },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 16 },
       "id": 6,
       "targets": [
         {
           "expr": "mlops_retrain_triggers_total",
           "legendFormat": "retrains"
+        }
+      ],
+      "datasource": { "type": "prometheus", "uid": "prometheus" }
+    },
+    {
+      "type": "timeseries",
+      "title": "Decisions",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 16 },
+      "id": 7,
+      "targets": [
+        {
+          "expr": "rate(mlops_decisions_total[1m])",
+          "legendFormat": "{{decision}}"
+        }
+      ],
+      "datasource": { "type": "prometheus", "uid": "prometheus" }
+    },
+    {
+      "type": "stat",
+      "title": "DQ rejects",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 16 },
+      "id": 8,
+      "targets": [
+        {
+          "expr": "mlops_dq_rejects_total",
+          "legendFormat": "rejects"
         }
       ],
       "datasource": { "type": "prometheus", "uid": "prometheus" }
@@ -92,5 +117,5 @@
   "timezone": "browser",
   "title": "Fraud MLOps Pipeline",
   "uid": "fraud-mlops",
-  "version": 1
+  "version": 2
 }
