@@ -1,0 +1,89 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: producer
+  namespace: mlops-fraud
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: producer
+  template:
+    metadata:
+      labels:
+        app: producer
+    spec:
+      containers:
+        - name: producer
+          image: mlops-fraud-pipeline:latest
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "services.producer.main"]
+          envFrom:
+            - configMapRef:
+                name: mlops-config
+          env:
+            - name: PRODUCER_RATE
+              value: "4"
+            - name: METRICS_PORT
+              value: "9101"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: stream-processor
+  namespace: mlops-fraud
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: stream-processor
+  template:
+    metadata:
+      labels:
+        app: stream-processor
+    spec:
+      containers:
+        - name: stream-processor
+          image: mlops-fraud-pipeline:latest
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "services.stream_processor.main"]
+          envFrom:
+            - configMapRef:
+                name: mlops-config
+          env:
+            - name: METRICS_PORT
+              value: "9102"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: drift-monitor
+  namespace: mlops-fraud
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: drift-monitor
+  template:
+    metadata:
+      labels:
+        app: drift-monitor
+    spec:
+      containers:
+        - name: drift-monitor
+          image: mlops-fraud-pipeline:latest
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "services.drift_monitor.main"]
+          envFrom:
+            - configMapRef:
+                name: mlops-config
+          env:
+            - name: METRICS_PORT
+              value: "9105"
+          volumeMounts:
+            - name: artifacts
+              mountPath: /artifacts
+      volumes:
+        - name: artifacts
+          persistentVolumeClaim:
+            claimName: artifacts-pvc
