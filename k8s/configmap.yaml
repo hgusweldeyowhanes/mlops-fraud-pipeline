@@ -11,5 +11,8 @@ data:
   SERVING_URL: "http://serving:8080"
   ARTIFACTS_DIR: "/artifacts"
   PSI_THRESHOLD: "0.25"
+  KS_THRESHOLD: "0.20"
   RETRAIN_COOLDOWN_SEC: "120"
   MODEL_NAME: "fraud_classifier"
+  REVIEW_THRESHOLD: "0.35"
+  BLOCK_THRESHOLD: "0.70"

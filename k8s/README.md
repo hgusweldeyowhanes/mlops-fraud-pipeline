@@ -10,4 +10,6 @@ kubectl apply -f serving.yaml
 kubectl apply -f stream.yaml
 ```
 
+Serving readiness uses `/ready` and liveness uses `/health`.
+
 For local demos prefer `docker compose up --build` in the project root.
