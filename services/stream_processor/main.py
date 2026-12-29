@@ -1,17 +1,20 @@
-"""Consume transactions → enrich features → score → publish predictions + offline store."""
+"""Consume transactions → validate → enrich features → score → publish predictions."""
 from __future__ import annotations
 
+import json
 import os
 import time
 from typing import Any, Dict
 
 import httpx
+from pydantic import ValidationError
 
 from shared.config import settings
 from shared.feature_store import FeatureStore
 from shared.features import build_features, vector_to_row
 from shared.kafka_io import ensure_topics, make_consumer, make_producer, publish
-from shared.metrics import FRAUD_RATE, PREDICTIONS, SCORE_LATENCY, TRANSACTIONS_IN, serve_metrics
+from shared.metrics import DQ_REJECTS, FRAUD_RATE, PREDICTIONS, SCORE_LATENCY, TRANSACTIONS_IN, serve_metrics
+from shared.quality import validate_transaction
 from shared.schemas import TransactionEvent
 
 _roll_n = 0
@@ -26,12 +29,29 @@ def _score_via_api(payload: Dict[str, Any]) -> Dict[str, Any]:
         return resp.json()
 
 
+def _dead_letter(producer, raw: str, errors: list[str]) -> None:
+    DQ_REJECTS.inc()
+    publish(
+        producer,
+        settings.topic_dlq,
+        {"raw": raw, "errors": errors, "ts": time.time()},
+    )
+    producer.poll(0)
+
+
 def main() -> None:
     global _roll_n, _roll_fraud
     metrics_port = int(os.getenv("METRICS_PORT", "9102"))
     serve_metrics(metrics_port)
 
-    ensure_topics([settings.topic_transactions, settings.topic_predictions])
+    ensure_topics(
+        [
+            settings.topic_transactions,
+            settings.topic_predictions,
+            settings.topic_dlq,
+            settings.topic_feedback,
+        ]
+    )
     store = FeatureStore()
     producer = make_producer()
     consumer = make_consumer("stream-processor", [settings.topic_transactions])
@@ -45,7 +65,22 @@ def main() -> None:
             print(f"kafka error: {msg.error()}", flush=True)
             continue
         raw = msg.value().decode("utf-8")
-        event = TransactionEvent.model_validate_json(raw)
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            _dead_letter(producer, raw, ["invalid json"])
+            continue
+
+        ok, errors = validate_transaction(payload)
+        if not ok:
+            _dead_letter(producer, raw, errors)
+            continue
+        try:
+            event = TransactionEvent.model_validate(payload)
+        except ValidationError as exc:
+            _dead_letter(producer, raw, [str(exc)])
+            continue
+
         TRANSACTIONS_IN.inc()
 
         aggs = store.update_user_aggregates(event.user_id, event.amount)
@@ -66,6 +101,7 @@ def main() -> None:
             "country": event.country,
             "device_risk": event.device_risk,
             "hour": event.hour,
+            "request_id": event.event_id,
         }
         t0 = time.perf_counter()
         try:
@@ -76,13 +112,14 @@ def main() -> None:
                 "user_id": event.user_id,
                 "score": result["score"],
                 "is_fraud": result["is_fraud"],
+                "decision": result.get("decision", "allow"),
                 "model_version": result.get("model_version", "unknown"),
                 "label": event.is_fraud,
                 "features": row,
+                "explanations": result.get("explanations", []),
                 "ts": event.ts.isoformat(),
             }
         except Exception as exc:  # noqa: BLE001
-            # Fallback heuristic if serving not ready
             SCORE_LATENCY.observe(time.perf_counter() - t0)
             heuristic = 1 if (event.amount > 700 and event.device_risk > 0.6) else 0
             pred = {
@@ -90,6 +127,7 @@ def main() -> None:
                 "user_id": event.user_id,
                 "score": float(heuristic),
                 "is_fraud": bool(heuristic),
+                "decision": "block" if heuristic else "allow",
                 "model_version": "heuristic",
                 "label": event.is_fraud,
                 "features": row,
