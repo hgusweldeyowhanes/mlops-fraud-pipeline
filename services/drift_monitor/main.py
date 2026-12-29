@@ -1,4 +1,4 @@
-"""PSI drift detection on live prediction features → Kafka retrain topic."""
+"""PSI + KS drift detection on live features and scores → Kafka retrain topic."""
 from __future__ import annotations
 
 import json
@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import Any, Deque, Dict, List
 
 from shared.config import settings
+from shared.drift import hist_for, ks_from_hist, psi
 from shared.kafka_io import ensure_topics, make_consumer, make_producer, publish
-from shared.metrics import DRIFT_PSI, RETRAIN_TRIGGERS, serve_metrics
+from shared.metrics import DRIFT_KS, DRIFT_PSI, RETRAIN_TRIGGERS, SCORE_PSI, serve_metrics
 from shared.schemas import FEATURE_COLUMNS, RetrainSignal
 
 ARTIFACTS = Path(os.getenv("ARTIFACTS_DIR", "artifacts"))
@@ -19,15 +20,7 @@ CHECK_EVERY = float(os.getenv("DRIFT_CHECK_SEC", "30"))
 
 
 def _psi(expected: List[int], actual: List[int]) -> float:
-    eps = 1e-6
-    e_total = sum(expected) + eps * len(expected)
-    a_total = sum(actual) + eps * len(actual)
-    total = 0.0
-    for e, a in zip(expected, actual):
-        e_p = (e + eps) / e_total
-        a_p = (a + eps) / a_total
-        total += (a_p - e_p) * __import__("math").log(a_p / e_p)
-    return float(total)
+    return psi(expected, actual)
 
 
 def _load_reference() -> Dict[str, Any]:
@@ -40,16 +33,6 @@ def _load_reference() -> Dict[str, Any]:
     return {"features": {}}
 
 
-def _hist_for(values: List[float], lo: float, hi: float) -> List[int]:
-    if hi <= lo:
-        hi = lo + 1.0
-    hist = [0] * 10
-    for v in values:
-        idx = min(9, int((v - lo) / (hi - lo) * 10))
-        hist[idx] += 1
-    return hist
-
-
 def main() -> None:
     metrics_port = int(os.getenv("METRICS_PORT", "9105"))
     serve_metrics(metrics_port)
@@ -59,6 +42,7 @@ def main() -> None:
     consumer = make_consumer("drift-monitor", [settings.topic_predictions])
 
     buffers: Dict[str, Deque[float]] = defaultdict(lambda: deque(maxlen=WINDOW))
+    score_buf: Deque[float] = deque(maxlen=WINDOW)
     last_check = 0.0
     last_retrain = 0.0
     print("drift-monitor ready", flush=True)
@@ -71,6 +55,8 @@ def main() -> None:
             for col in FEATURE_COLUMNS:
                 if col in feats:
                     buffers[col].append(float(feats[col]))
+            if "score" in payload:
+                score_buf.append(float(payload["score"]))
 
         now = time.time()
         if now - last_check < CHECK_EVERY:
@@ -82,30 +68,60 @@ def main() -> None:
         if min((len(buffers[c]) for c in FEATURE_COLUMNS), default=0) < 50:
             continue
 
-        per_feature: Dict[str, float] = {}
+        per_feature_psi: Dict[str, float] = {}
+        per_feature_ks: Dict[str, float] = {}
         for col in FEATURE_COLUMNS:
             meta = ref["features"].get(col) or {}
             expected = meta.get("hist") or [1] * 10
             lo = float(meta.get("lo", 0.0))
             hi = float(meta.get("hi", 1.0))
-            actual = _hist_for(list(buffers[col]), lo, hi)
-            per_feature[col] = _psi(expected, actual)
+            actual = hist_for(list(buffers[col]), lo, hi)
+            per_feature_psi[col] = psi(expected, actual)
+            per_feature_ks[col] = ks_from_hist(expected, actual)
 
-        mean_psi = sum(per_feature.values()) / max(1, len(per_feature))
+        mean_psi = sum(per_feature_psi.values()) / max(1, len(per_feature_psi))
+        mean_ks = sum(per_feature_ks.values()) / max(1, len(per_feature_ks))
         DRIFT_PSI.set(mean_psi)
-        print(f"psi={mean_psi:.4f} threshold={settings.psi_threshold}", flush=True)
+        DRIFT_KS.set(mean_ks)
 
-        if mean_psi >= settings.psi_threshold and (now - last_retrain) >= settings.retrain_cooldown_sec:
+        score_psi = 0.0
+        expected_scores = ref.get("score_hist")
+        if expected_scores and len(score_buf) >= 50:
+            actual_scores = hist_for(list(score_buf), 0.0, 1.0)
+            score_psi = psi(expected_scores, actual_scores)
+            SCORE_PSI.set(score_psi)
+
+        print(
+            f"psi={mean_psi:.4f} ks={mean_ks:.4f} score_psi={score_psi:.4f} "
+            f"threshold={settings.psi_threshold}",
+            flush=True,
+        )
+
+        drifted = (
+            mean_psi >= settings.psi_threshold
+            or mean_ks >= settings.ks_threshold
+            or score_psi >= settings.psi_threshold
+        )
+        if drifted and (now - last_retrain) >= settings.retrain_cooldown_sec:
+            reasons = []
+            if mean_psi >= settings.psi_threshold:
+                reasons.append("psi_drift")
+            if mean_ks >= settings.ks_threshold:
+                reasons.append("ks_drift")
+            if score_psi >= settings.psi_threshold:
+                reasons.append("score_drift")
             signal = RetrainSignal(
-                reason="psi_drift",
+                reason="+".join(reasons) or "drift",
                 psi=mean_psi,
-                details={"per_feature": per_feature},
+                ks=mean_ks,
+                score_psi=score_psi,
+                details={"per_feature_psi": per_feature_psi, "per_feature_ks": per_feature_ks},
             )
             publish(producer, settings.topic_retrain, signal.model_dump(mode="json"))
             producer.flush(2)
             RETRAIN_TRIGGERS.inc()
             last_retrain = now
-            print(f"published retrain signal psi={mean_psi:.4f}", flush=True)
+            print(f"published retrain signal psi={mean_psi:.4f} ks={mean_ks:.4f}", flush=True)
 
 
 if __name__ == "__main__":
