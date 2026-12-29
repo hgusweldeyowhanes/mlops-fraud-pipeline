@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mlops-config
+  namespace: mlops-fraud
+data:
+  KAFKA_BOOTSTRAP: "redpanda:9092"
+  REDIS_URL: "redis://redis:6379/0"
+  POSTGRES_URL: "postgresql+psycopg://mlops:mlops@postgres:5432/mlops"
+  MLFLOW_TRACKING_URI: "http://mlflow:5000"
+  SERVING_URL: "http://serving:8080"
+  ARTIFACTS_DIR: "/artifacts"
+  PSI_THRESHOLD: "0.25"
+  RETRAIN_COOLDOWN_SEC: "120"
+  MODEL_NAME: "fraud_classifier"
