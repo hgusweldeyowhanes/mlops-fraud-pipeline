@@ -159,6 +159,8 @@ services:
       KAFKA_BOOTSTRAP: redpanda:9092
       PRODUCER_RATE: "4"
       FRAUD_BOOST: "0.0"
+      DRIFT_AFTER_EVENTS: "250"
+      DRIFT_BOOST_MAX: "0.22"
       METRICS_PORT: "9101"
     depends_on:
       redpanda:
@@ -198,6 +200,7 @@ services:
       KAFKA_BOOTSTRAP: redpanda:9092
       ARTIFACTS_DIR: /artifacts
       PSI_THRESHOLD: "0.25"
+      KS_THRESHOLD: "0.20"
       RETRAIN_COOLDOWN_SEC: "120"
       DRIFT_WINDOW: "300"
       DRIFT_CHECK_SEC: "30"
@@ -219,6 +222,7 @@ services:
     image: prom/prometheus:v2.54.1
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
     ports:
       - "9090:9090"
     depends_on:

@@ -14,6 +14,8 @@ COPY services ./services
 
 ENV PYTHONPATH=/app
 ENV ARTIFACTS_DIR=/artifacts
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
 
 RUN mkdir -p /artifacts
 
