@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import joblib
+
 from services.trainer.train import train_and_register
 
 
@@ -11,4 +13,9 @@ def test_offline_train(tmp_path, monkeypatch):
     meta = train_and_register(offline=True)
     assert (tmp_path / "model.joblib").exists()
     assert (tmp_path / "reference_stats.json").exists()
+    assert (tmp_path / "model_card.json").exists()
+    bundle = joblib.load(tmp_path / "model.joblib")
+    assert "threshold" in bundle
+    assert 0.2 <= float(bundle["threshold"]) <= 0.8
     assert meta["metrics"]["roc_auc"] > 0.5
+    assert "pr_auc" in meta["metrics"]
