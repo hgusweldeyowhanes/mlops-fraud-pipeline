@@ -6,7 +6,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 import redis
-from sqlalchemy import Column, DateTime, Float, Integer, MetaData, String, Table, create_engine, select
+from sqlalchemy import Column, DateTime, Float, Integer, MetaData, String, Table, create_engine, inspect, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
@@ -45,11 +45,24 @@ class FeatureStore:
         while time.time() < deadline:
             try:
                 metadata.create_all(self.engine)
+                self._ensure_feature_columns()
                 return
             except Exception as exc:  # noqa: BLE001
                 last = exc
                 time.sleep(2)
         raise RuntimeError(f"Postgres not ready: {last}")
+
+    def _ensure_feature_columns(self) -> None:
+        inspector = inspect(self.engine)
+        if not inspector.has_table("offline_features"):
+            return
+        existing = {col["name"] for col in inspector.get_columns("offline_features")}
+        missing = [col for col in FEATURE_COLUMNS if col not in existing]
+        if not missing:
+            return
+        with self.engine.begin() as conn:
+            for col in missing:
+                conn.execute(text(f"ALTER TABLE offline_features ADD COLUMN {col} FLOAT NOT NULL DEFAULT 0"))
 
     def _user_key(self, user_id: str) -> str:
         return f"user:{user_id}:agg"
