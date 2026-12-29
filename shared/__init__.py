@@ -1,1 +1,1 @@
-"""Shared schemas, features, and Kafka helpers."""
+"""Shared schemas, features, quality gates, drift, and Kafka helpers."""
