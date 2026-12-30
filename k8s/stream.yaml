@@ -12,6 +12,9 @@ spec:
     metadata:
       labels:
         app: producer
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9101"
     spec:
       containers:
         - name: producer
@@ -24,8 +27,17 @@ spec:
           env:
             - name: PRODUCER_RATE
               value: "4"
+            - name: DQ_INJECT_RATE
+              value: "0.0"
             - name: METRICS_PORT
               value: "9101"
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -41,6 +53,9 @@ spec:
     metadata:
       labels:
         app: stream-processor
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9102"
     spec:
       containers:
         - name: stream-processor
@@ -53,6 +68,13 @@ spec:
           env:
             - name: METRICS_PORT
               value: "9102"
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "384Mi"
+            limits:
+              cpu: "1000m"
+              memory: "768Mi"
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -68,6 +90,9 @@ spec:
     metadata:
       labels:
         app: drift-monitor
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9105"
     spec:
       containers:
         - name: drift-monitor
@@ -80,6 +105,13 @@ spec:
           env:
             - name: METRICS_PORT
               value: "9105"
+          resources:
+            requests:
+              cpu: "150m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
           volumeMounts:
             - name: artifacts
               mountPath: /artifacts

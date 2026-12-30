@@ -12,6 +12,9 @@ spec:
     metadata:
       labels:
         app: trainer
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9104"
     spec:
       containers:
         - name: trainer
@@ -24,6 +27,13 @@ spec:
           ports:
             - containerPort: 9104
               name: metrics
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "2000m"
+              memory: "2Gi"
           volumeMounts:
             - name: artifacts
               mountPath: /artifacts
