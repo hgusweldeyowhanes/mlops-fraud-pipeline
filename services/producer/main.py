@@ -1,10 +1,12 @@
-"""Synthetic transaction producer → Kafka `transactions` topic."""
+"""Synthetic transaction producer -> Kafka `transactions` topic."""
 from __future__ import annotations
 
 import os
 import random
+import signal
 import time
 import uuid
+from typing import Any
 
 from shared.config import settings
 from shared.features import label_from_rules
@@ -14,6 +16,13 @@ from shared.schemas import HIGH_RISK_COUNTRIES, TransactionEvent
 
 MERCHANTS = ["electronics", "travel", "grocery", "other", "restaurant", "fuel"]
 COUNTRIES = ["US", "GB", "DE", "FR", "NG", "RU", "CN", "BR", "PK", "CA", "AU"]
+_stop_requested = False
+
+
+def _handle_stop(signum: int, _frame: Any) -> None:
+    global _stop_requested
+    print(f"producer received signal {signum}; shutting down", flush=True)
+    _stop_requested = True
 
 
 def _sample_event(fraud_boost: float = 0.0) -> TransactionEvent:
@@ -41,6 +50,19 @@ def _sample_event(fraud_boost: float = 0.0) -> TransactionEvent:
     return event
 
 
+def _sample_bad_event() -> dict[str, Any]:
+    """Optional malformed payload to exercise the data-quality DLQ path."""
+    return {
+        "event_id": str(uuid.uuid4()),
+        "user_id": f"u-{random.randint(1, 200)}",
+        "amount": -25.0,
+        "merchant_category": "unknown",
+        "country": "INVALID",
+        "device_risk": 1.8,
+        "hour": 27,
+    }
+
+
 def _scheduled_boost(base: float, sent: int, drift_after: int, drift_max: float) -> float:
     if sent < drift_after or drift_max <= 0:
         return base
@@ -49,11 +71,15 @@ def _scheduled_boost(base: float, sent: int, drift_after: int, drift_max: float)
 
 
 def main() -> None:
+    signal.signal(signal.SIGTERM, _handle_stop)
+    signal.signal(signal.SIGINT, _handle_stop)
+
     metrics_port = int(os.getenv("METRICS_PORT", "9101"))
     rate = float(os.getenv("PRODUCER_RATE", "5"))
     fraud_boost = float(os.getenv("FRAUD_BOOST", "0.0"))
     drift_after = int(os.getenv("DRIFT_AFTER_EVENTS", "250"))
     drift_max = float(os.getenv("DRIFT_BOOST_MAX", "0.22"))
+    dq_inject_rate = float(os.getenv("DQ_INJECT_RATE", "0.0"))
     serve_metrics(metrics_port)
 
     ensure_topics(
@@ -69,17 +95,24 @@ def main() -> None:
     sent = 0
     print(
         f"producer started rate={rate}/s fraud_boost={fraud_boost} "
-        f"drift_after={drift_after} drift_max={drift_max}",
+        f"drift_after={drift_after} drift_max={drift_max} dq_inject_rate={dq_inject_rate}",
         flush=True,
     )
-    while True:
-        boost = _scheduled_boost(fraud_boost, sent, drift_after, drift_max)
-        event = _sample_event(fraud_boost=boost)
-        publish(producer, settings.topic_transactions, event.model_dump(mode="json"), key=event.user_id)
-        TRANSACTIONS_IN.inc()
-        producer.flush(1)
-        sent += 1
-        time.sleep(max(0.05, 1.0 / rate))
+    try:
+        while not _stop_requested:
+            if dq_inject_rate > 0 and random.random() < dq_inject_rate:
+                bad = _sample_bad_event()
+                publish(producer, settings.topic_transactions, bad, key=bad["user_id"])
+            else:
+                boost = _scheduled_boost(fraud_boost, sent, drift_after, drift_max)
+                event = _sample_event(fraud_boost=boost)
+                publish(producer, settings.topic_transactions, event.model_dump(mode="json"), key=event.user_id)
+            TRANSACTIONS_IN.inc()
+            producer.flush(1)
+            sent += 1
+            time.sleep(max(0.05, 1.0 / rate))
+    finally:
+        producer.flush(5)
 
 
 if __name__ == "__main__":

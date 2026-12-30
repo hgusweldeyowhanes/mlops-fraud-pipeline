@@ -504,6 +504,25 @@ def feedback(body: FeedbackRequest) -> FeedbackResponse:
     return FeedbackResponse(status="stored", event_id=body.event_id, stored=stored)
 
 
+@app.get("/v1/rules")
+def rules_info() -> Dict[str, Any]:
+    return {
+        "rules": [
+            "BLOCKLIST_USER",
+            "ALLOWLIST_USER",
+            "EXTREME_VELOCITY_BURST",
+            "HIGH_VELOCITY_ELEVATED_RISK",
+            "HIGH_AMOUNT_HIGH_RISK_DEVICE",
+            "ANOMALOUS_SPEND_SPIKE",
+            "HIGH_RISK_NIGHT_COMBO",
+        ],
+        "allowlist_count": len(_ALLOWLIST),
+        "blocklist_count": len(_BLOCKLIST),
+        "review_threshold": settings.review_threshold,
+        "block_threshold": settings.block_threshold,
+    }
+
+
 @app.get("/v1/feedback/stats")
 def feedback_stats() -> Dict[str, Any]:
     path = ARTIFACTS / "feedback.jsonl"
@@ -513,7 +532,10 @@ def feedback_stats() -> Dict[str, Any]:
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
-        row = json.loads(line)
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
         if int(row.get("is_fraud", 0)) == 1:
             fraud += 1
         else:
