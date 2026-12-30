@@ -3,10 +3,24 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from typing import Any, Dict, List, Optional
 
 import redis
-from sqlalchemy import Column, DateTime, Float, Integer, MetaData, String, Table, create_engine, inspect, select, text
+from sqlalchemy import (
+    Column,
+    DateTime,
+    Float,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    create_engine,
+    inspect,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
@@ -28,18 +42,59 @@ offline_features = Table(
 )
 
 
+class OnlineFeatureClient:
+    """Fast, Redis-only online feature reader for hot scoring paths (never touches Postgres)."""
+
+    def __init__(self, redis_url: Optional[str] = None, socket_timeout: float | None = None) -> None:
+        timeout = socket_timeout if socket_timeout is not None else settings.online_redis_timeout_sec
+        self.redis = redis.Redis.from_url(
+            redis_url or settings.redis_url,
+            decode_responses=True,
+            socket_timeout=timeout,
+            socket_connect_timeout=timeout,
+            retry_on_timeout=False,
+        )
+
+    def _user_key(self, user_id: str) -> str:
+        return f"user:{user_id}:agg"
+
+    def get_user_aggregates(self, user_id: str) -> Dict[str, float]:
+        raw = self.redis.hgetall(self._user_key(user_id))
+        if not raw:
+            return {"user_txn_count_1h": 0.0, "user_amount_sum_1h": 0.0, "user_avg_amount_24h": 0.0}
+        return {k: float(v) for k, v in raw.items()}
+
+    def get_online(self, user_id: str) -> Dict[str, float]:
+        raw = self.redis.hgetall(f"features:{user_id}")
+        return {k: float(v) for k, v in raw.items()}
+
+    def close(self) -> None:
+        try:
+            self.redis.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 class FeatureStore:
     def __init__(
         self,
         redis_url: Optional[str] = None,
         postgres_url: Optional[str] = None,
+        *,
+        init_schema: bool = True,
+        redis_timeout: float = 1.0,
     ) -> None:
-        self.redis = redis.Redis.from_url(redis_url or settings.redis_url, decode_responses=True)
-        self.engine: Engine = create_engine(postgres_url or settings.postgres_url, future=True)
-        self._ensure_schema()
+        self.redis = redis.Redis.from_url(
+            redis_url or settings.redis_url,
+            decode_responses=True,
+            socket_timeout=redis_timeout,
+            socket_connect_timeout=redis_timeout,
+        )
+        self.engine: Engine = create_engine(postgres_url or settings.postgres_url, future=True, pool_pre_ping=True)
+        if init_schema:
+            self._ensure_schema()
 
     def _ensure_schema(self) -> None:
-        # Retry Postgres readiness
         deadline = time.time() + 90
         last = None
         while time.time() < deadline:
@@ -67,41 +122,59 @@ class FeatureStore:
     def _user_key(self, user_id: str) -> str:
         return f"user:{user_id}:agg"
 
-    def update_user_aggregates(self, user_id: str, amount: float) -> Dict[str, float]:
+    def update_user_aggregates(
+        self,
+        user_id: str,
+        amount: float,
+        *,
+        event_id: Optional[str] = None,
+    ) -> Dict[str, float]:
         key = self._user_key(user_id)
         pipe = self.redis.pipeline()
         now = time.time()
-        # Sliding-ish counters via sorted sets of event timestamps
+        member_id = event_id or f"{now}:{uuid.uuid4().hex[:8]}"
         txn_key = f"{key}:txn_ts"
         amt_key = f"{key}:amt_ts"
-        pipe.zadd(txn_key, {str(now): now})
-        pipe.zadd(amt_key, {f"{now}:{amount}": now})
+        # Use unique member_id to prevent silent overwrites when events share a timestamp
+        pipe.zadd(txn_key, {member_id: now})
+        pipe.zadd(amt_key, {f"{member_id}:{amount}": now})
         pipe.zremrangebyscore(txn_key, 0, now - 3600)
         pipe.zremrangebyscore(amt_key, 0, now - 86400)
         pipe.zcard(txn_key)
-        pipe.execute()
-        count_1h = self.redis.zcard(txn_key)
-        recent_amts = self.redis.zrangebyscore(amt_key, now - 3600, now)
+        pipe.zrangebyscore(amt_key, now - 3600, now)
+        pipe.zrangebyscore(amt_key, now - 86400, now)
+        results = pipe.execute()
+
+        count_1h = results[4]
+        recent_amts = results[5]
+        day_raw = results[6]
+
         sum_1h = 0.0
         for item in recent_amts:
             try:
-                sum_1h += float(str(item).split(":", 1)[1])
+                sum_1h += float(str(item).rsplit(":", 1)[1])
             except (IndexError, ValueError):
                 continue
-        day_amts = []
-        for item in self.redis.zrangebyscore(amt_key, now - 86400, now):
+
+        day_amts: List[float] = []
+        for item in day_raw:
             try:
-                day_amts.append(float(str(item).split(":", 1)[1]))
+                day_amts.append(float(str(item).rsplit(":", 1)[1]))
             except (IndexError, ValueError):
                 continue
+
         avg_24h = sum(day_amts) / len(day_amts) if day_amts else amount
         aggs = {
             "user_txn_count_1h": float(count_1h),
             "user_amount_sum_1h": float(sum_1h),
             "user_avg_amount_24h": float(avg_24h),
         }
-        self.redis.hset(key, mapping={k: str(v) for k, v in aggs.items()})
-        self.redis.expire(key, 86400)
+        pipe = self.redis.pipeline()
+        pipe.hset(key, mapping={k: str(v) for k, v in aggs.items()})
+        pipe.expire(key, 86400)
+        pipe.expire(txn_key, 7200)
+        pipe.expire(amt_key, 86400)
+        pipe.execute()
         return aggs
 
     def get_user_aggregates(self, user_id: str) -> Dict[str, float]:
@@ -140,6 +213,15 @@ class FeatureStore:
                 except IntegrityError:
                     pass
 
+    def update_label(self, event_id: str, label: int) -> int:
+        """Write an analyst/chargeback label back to the offline store for retraining."""
+        with self.engine.begin() as conn:
+            res = conn.execute(
+                update(offline_features)
+                .where(offline_features.c.event_id == event_id)
+                .values(label=int(label))
+            )
+            return int(res.rowcount or 0)
 
     def load_training_frame(self, limit: int = 5000) -> List[Dict[str, Any]]:
         cols = ["event_id", "user_id", "label", "ts", *FEATURE_COLUMNS]
@@ -158,7 +240,7 @@ class FeatureStore:
         for col in FEATURE_COLUMNS:
             vals = [float(r[col]) for r in rows]
             if not vals:
-                stats["features"][col] = {"mean": 0.0, "std": 1.0, "hist": [0] * 10}
+                stats["features"][col] = {"mean": 0.0, "std": 1.0, "hist": [0] * 10, "lo": 0.0, "hi": 1.0}
                 continue
             mean = sum(vals) / len(vals)
             var = sum((v - mean) ** 2 for v in vals) / max(1, len(vals))
