@@ -16,19 +16,30 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+      - name: Syntax check & Grafana JSON validation
+        run: |
+          python -m compileall -q shared services scripts tests
+          python -c "import json; json.load(open('monitoring/grafana/dashboards/fraud-mlops.json'))"
       - name: Unit tests
         run: pytest -q
-      - name: Offline train smoke
+      - name: Offline train & rollback smoke
         run: |
           python -m services.trainer.train --offline
           test -f artifacts/model.joblib
+          test -f artifacts/challenger.joblib
           test -f artifacts/model_card.json
           test -f artifacts/reference_stats.json
+          test -f artifacts/history.jsonl
+          python -m services.trainer.train --offline
+          test -f artifacts/model_prev.joblib
+          python -m services.trainer.train --rollback
 
   docker:
     runs-on: ubuntu-latest
     needs: test
     steps:
       - uses: actions/checkout@v4
+      - name: Validate compose config
+        run: docker compose config --quiet
       - name: Build images
         run: docker compose build serving trainer producer stream-processor drift-monitor feature-store-api
