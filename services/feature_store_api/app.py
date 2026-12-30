@@ -1,17 +1,30 @@
-"""HTTP feature-store API for online lookups and offline dumps."""
+"""HTTP feature-store API for online lookups, offline writes, label feedback, and reference stats."""
 from __future__ import annotations
 
 import os
-from typing import Any, Dict, Optional
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Dict, Optional
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from sqlalchemy import text
 
 from shared.feature_store import FeatureStore
 from shared.metrics import serve_metrics
 
-app = FastAPI(title="Feature Store", version="1.0.0")
 store: Optional[FeatureStore] = None
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    global store
+    metrics_port = int(os.getenv("METRICS_PORT", "9103"))
+    serve_metrics(metrics_port)
+    store = FeatureStore()
+    yield
+
+
+app = FastAPI(title="Feature Store", version="2.0.0", lifespan=lifespan)
 
 
 class FeatureWrite(BaseModel):
@@ -21,17 +34,33 @@ class FeatureWrite(BaseModel):
     label: Optional[int] = None
 
 
-@app.on_event("startup")
-def startup() -> None:
-    global store
-    metrics_port = int(os.getenv("METRICS_PORT", "9103"))
-    serve_metrics(metrics_port)
-    store = FeatureStore()
+class LabelUpdate(BaseModel):
+    label: int = Field(ge=0, le=1)
 
 
 @app.get("/health")
 def health() -> Dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/ready")
+def ready() -> Dict[str, Any]:
+    if store is None:
+        raise HTTPException(status_code=503, detail="feature store not initialized")
+    redis_ok = postgres_ok = False
+    try:
+        redis_ok = bool(store.redis.ping())
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        with store.engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+            postgres_ok = True
+    except Exception:  # noqa: BLE001
+        pass
+    if not (redis_ok and postgres_ok):
+        raise HTTPException(status_code=503, detail={"redis": redis_ok, "postgres": postgres_ok})
+    return {"status": "ready", "redis": redis_ok, "postgres": postgres_ok}
 
 
 @app.get("/v1/online/{user_id}")
@@ -48,6 +77,15 @@ def put_offline(body: FeatureWrite) -> Dict[str, str]:
     store.put_offline(body.event_id, body.user_id, body.features, body.label)
     store.put_online(body.user_id, body.features)
     return {"status": "stored"}
+
+
+@app.post("/v1/labels/{event_id}")
+def update_label(event_id: str, body: LabelUpdate) -> Dict[str, Any]:
+    assert store is not None
+    updated = store.update_label(event_id, body.label)
+    if updated == 0:
+        raise HTTPException(status_code=404, detail="event_id not found in offline_features")
+    return {"status": "updated", "event_id": event_id, "label": body.label, "rows": updated}
 
 
 @app.get("/v1/training-sample")
