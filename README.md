@@ -52,6 +52,7 @@ docker compose up --build
 | GET | `/v1/model` | Model card, thresholds, and feature list |
 | GET | `/v1/model/metrics` | Model comparison, slice metrics, calibration bins, feature importances |
 | GET | `/v1/history` | Promotion, rejection, and rollback audit log |
+| GET | `/v1/rules` | Active deterministic policy rules and threshold config |
 | GET | `/v1/shadow/stats` | Shadow challenger agreement rate and score divergence |
 | POST | `/v1/score` | Score one txn; returns ML + rule scores, decision, risk tier, reason codes, signed explanations, `X-Request-ID` |
 | POST | `/v1/score/batch` | Vectorized batch scoring (up to 100 transactions) |

@@ -155,3 +155,23 @@ def test_circuit_breaker_transitions():
     assert cb.state == "half_open"
     cb.record_success()
     assert cb.state == "closed"
+
+
+def test_scaled_logistic_regression_weights_and_pickle(tmp_path):
+    import joblib
+    from shared.models import ScaledLogisticRegression
+
+    rng = np.random.default_rng(1)
+    X = rng.normal(size=(80, 4))
+    X[:, 0] *= 100.0  # intentionally huge scale difference
+    y = (X[:, 0] / 100.0 + X[:, 1] > 0).astype(int)
+    w = np.where(y == 1, 2.0, 1.0)
+
+    clf = ScaledLogisticRegression().fit(X, y, sample_weight=w)
+    assert hasattr(clf, "coef_")
+    path = tmp_path / "slr.joblib"
+    joblib.dump(clf, path)
+    loaded = joblib.load(path)
+    proba = loaded.predict_proba(X)[:, 1]
+    assert proba.shape == (80,)
+    assert 0.0 <= float(proba.min()) <= float(proba.max()) <= 1.0
