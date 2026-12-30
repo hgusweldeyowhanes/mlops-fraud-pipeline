@@ -11,6 +11,8 @@ def utc_now() -> datetime:
 
 
 Decision = Literal["allow", "review", "block"]
+RiskTier = Literal["low", "medium", "high", "critical"]
+DriftSeverity = Literal["none", "moderate", "severe"]
 
 
 class TransactionEvent(BaseModel):
@@ -61,6 +63,14 @@ class FeatureContribution(BaseModel):
     feature: str
     value: float
     contribution: float
+    direction: Literal["increase", "decrease", "neutral"] = "increase"
+
+
+class ReasonCode(BaseModel):
+    code: str
+    severity: Literal["low", "medium", "high"]
+    message: str
+    value: Optional[float] = None
 
 
 class ScoreResponse(BaseModel):
@@ -74,6 +84,13 @@ class ScoreResponse(BaseModel):
     decision: Decision = "allow"
     threshold: float = 0.5
     explanations: List[FeatureContribution] = Field(default_factory=list)
+    ml_score: Optional[float] = None
+    rule_score: float = 0.0
+    risk_tier: RiskTier = "low"
+    reason_codes: List[ReasonCode] = Field(default_factory=list)
+    triggered_rules: List[str] = Field(default_factory=list)
+    shadow_score: Optional[float] = None
+    shadow_model_version: Optional[str] = None
 
 
 class BatchScoreRequest(BaseModel):
@@ -91,6 +108,8 @@ class FeedbackRequest(BaseModel):
     is_fraud: int = Field(ge=0, le=1)
     score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     request_id: Optional[str] = None
+    features: Optional[Dict[str, float]] = None
+    notes: Optional[str] = None
 
 
 class FeedbackResponse(BaseModel):
@@ -106,6 +125,12 @@ class RetrainSignal(BaseModel):
     details: Dict[str, Any] = Field(default_factory=dict)
     ks: Optional[float] = None
     score_psi: Optional[float] = None
+    max_psi: Optional[float] = None
+    js_divergence: Optional[float] = None
+    drifted_features: List[str] = Field(default_factory=list)
+    severity: DriftSeverity = "moderate"
+    live_auc: Optional[float] = None
+    live_brier: Optional[float] = None
 
 
 FEATURE_COLUMNS: List[str] = [

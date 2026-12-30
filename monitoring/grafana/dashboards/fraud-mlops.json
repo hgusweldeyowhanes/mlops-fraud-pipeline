@@ -12,100 +12,113 @@
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
       "id": 1,
       "targets": [
-        {
-          "expr": "rate(mlops_transactions_in_total[1m])",
-          "legendFormat": "tps"
-        }
+        { "expr": "rate(mlops_transactions_in_total[1m])", "legendFormat": "tps" }
       ],
       "datasource": { "type": "prometheus", "uid": "prometheus" }
     },
     {
       "type": "timeseries",
-      "title": "Predictions by label",
+      "title": "Decisions (allow / review / block)",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
       "id": 2,
       "targets": [
-        {
-          "expr": "rate(mlops_predictions_total[1m])",
-          "legendFormat": "{{label}}"
-        }
+        { "expr": "rate(mlops_decisions_total[1m])", "legendFormat": "{{decision}}" }
       ],
       "datasource": { "type": "prometheus", "uid": "prometheus" }
     },
     {
       "type": "timeseries",
-      "title": "Score latency (p95)",
+      "title": "Score latency (p50 / p95)",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
       "id": 3,
       "targets": [
-        {
-          "expr": "histogram_quantile(0.95, sum(rate(mlops_score_latency_seconds_bucket[5m])) by (le))",
-          "legendFormat": "p95"
-        }
+        { "expr": "histogram_quantile(0.50, sum(rate(mlops_score_latency_seconds_bucket[5m])) by (le))", "legendFormat": "p50" },
+        { "expr": "histogram_quantile(0.95, sum(rate(mlops_score_latency_seconds_bucket[5m])) by (le))", "legendFormat": "p95" }
       ],
       "datasource": { "type": "prometheus", "uid": "prometheus" }
     },
     {
       "type": "timeseries",
-      "title": "Drift PSI / KS / score PSI",
+      "title": "Drift (mean PSI / max PSI / KS / JS / score PSI)",
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
       "id": 4,
       "targets": [
-        { "expr": "mlops_drift_psi", "legendFormat": "psi" },
+        { "expr": "mlops_drift_psi", "legendFormat": "mean_psi" },
+        { "expr": "mlops_drift_max_psi", "legendFormat": "max_psi" },
         { "expr": "mlops_drift_ks", "legendFormat": "ks" },
+        { "expr": "mlops_drift_js", "legendFormat": "js" },
         { "expr": "mlops_score_psi", "legendFormat": "score_psi" }
+      ],
+      "datasource": { "type": "prometheus", "uid": "prometheus" }
+    },
+    {
+      "type": "timeseries",
+      "title": "Shadow vs Champion Divergence (p95)",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 16 },
+      "id": 5,
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum(rate(mlops_shadow_score_diff_bucket[5m])) by (le))", "legendFormat": "p95 abs diff" }
+      ],
+      "datasource": { "type": "prometheus", "uid": "prometheus" }
+    },
+    {
+      "type": "timeseries",
+      "title": "Live Concept Drift (ROC AUC / Brier)",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 16 },
+      "id": 6,
+      "targets": [
+        { "expr": "mlops_live_auc", "legendFormat": "live_auc" },
+        { "expr": "mlops_live_brier", "legendFormat": "live_brier" }
+      ],
+      "datasource": { "type": "prometheus", "uid": "prometheus" }
+    },
+    {
+      "type": "timeseries",
+      "title": "Risk Policy Rules Triggered",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 23 },
+      "id": 7,
+      "targets": [
+        { "expr": "rate(mlops_rules_triggered_total[5m])", "legendFormat": "{{rule}}" }
       ],
       "datasource": { "type": "prometheus", "uid": "prometheus" }
     },
     {
       "type": "stat",
       "title": "Live fraud rate",
-      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 16 },
-      "id": 5,
+      "gridPos": { "h": 4, "w": 3, "x": 12, "y": 23 },
+      "id": 8,
       "targets": [
-        {
-          "expr": "mlops_live_fraud_rate",
-          "legendFormat": "fraud rate"
-        }
+        { "expr": "mlops_live_fraud_rate", "legendFormat": "fraud rate" }
       ],
       "datasource": { "type": "prometheus", "uid": "prometheus" }
     },
     {
       "type": "stat",
       "title": "Retrain triggers",
-      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 16 },
-      "id": 6,
+      "gridPos": { "h": 4, "w": 3, "x": 15, "y": 23 },
+      "id": 9,
       "targets": [
-        {
-          "expr": "mlops_retrain_triggers_total",
-          "legendFormat": "retrains"
-        }
+        { "expr": "mlops_retrain_triggers_total", "legendFormat": "retrains" }
       ],
       "datasource": { "type": "prometheus", "uid": "prometheus" }
     },
     {
-      "type": "timeseries",
-      "title": "Decisions",
-      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 16 },
-      "id": 7,
+      "type": "stat",
+      "title": "Circuit breaker",
+      "gridPos": { "h": 4, "w": 3, "x": 18, "y": 23 },
+      "id": 10,
       "targets": [
-        {
-          "expr": "rate(mlops_decisions_total[1m])",
-          "legendFormat": "{{decision}}"
-        }
+        { "expr": "mlops_circuit_breaker_state", "legendFormat": "0=closed 1=open" }
       ],
       "datasource": { "type": "prometheus", "uid": "prometheus" }
     },
     {
       "type": "stat",
       "title": "DQ rejects",
-      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 16 },
-      "id": 8,
+      "gridPos": { "h": 4, "w": 3, "x": 21, "y": 23 },
+      "id": 11,
       "targets": [
-        {
-          "expr": "mlops_dq_rejects_total",
-          "legendFormat": "rejects"
-        }
+        { "expr": "mlops_dq_rejects_total", "legendFormat": "rejects" }
       ],
       "datasource": { "type": "prometheus", "uid": "prometheus" }
     }
@@ -115,7 +128,7 @@
   "templating": { "list": [] },
   "time": { "from": "now-15m", "to": "now" },
   "timezone": "browser",
-  "title": "Fraud MLOps Pipeline",
+  "title": "Fraud MLOps Pipeline v3",
   "uid": "fraud-mlops",
-  "version": 2
+  "version": 3
 }

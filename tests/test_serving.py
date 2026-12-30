@@ -77,3 +77,45 @@ def test_score_rejects_invalid_amount(tmp_path, monkeypatch):
     client = _client_with_model(tmp_path, monkeypatch)
     resp = client.post("/v1/score", json={"user_id": "u-1", "amount": 0, "device_risk": 0.1})
     assert resp.status_code == 422
+
+
+def test_shadow_mode_reason_codes_and_rollback(tmp_path, monkeypatch):
+    client = _client_with_model(tmp_path, monkeypatch)
+    rng = np.random.default_rng(9)
+    X = rng.normal(size=(120, len(FEATURE_COLUMNS)))
+    y = (X[:, 0] - X[:, 1] > 0).astype(int)
+    alt = LogisticRegression(max_iter=200).fit(X, y)
+    joblib.dump({"model": alt, "features": FEATURE_COLUMNS, "threshold": 0.5, "version": "chal-2"}, tmp_path / "challenger.joblib")
+    joblib.dump({"model": alt, "features": FEATURE_COLUMNS, "threshold": 0.5, "version": "prev-0"}, tmp_path / "model_prev.joblib")
+    serving_mod._load_model(force=True)
+
+    resp = client.post(
+        "/v1/score",
+        json={
+            "user_id": "u-77",
+            "amount": 1600,
+            "merchant_category": "electronics",
+            "country": "NG",
+            "device_risk": 0.92,
+            "hour": 2,
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.headers.get("X-Request-ID")
+    body = resp.json()
+    assert body["decision"] == "block"
+    assert body["risk_tier"] == "critical"
+    assert "HIGH_AMOUNT_HIGH_RISK_DEVICE" in body["triggered_rules"]
+    assert body["reason_codes"]
+    assert body["shadow_model_version"] == "chal-2"
+    assert body["shadow_score"] is not None
+
+    shadow = client.get("/v1/shadow/stats").json()
+    assert shadow["challenger_loaded"] is True
+    assert shadow["count"] >= 1
+
+    rb = client.post("/v1/rollback")
+    assert rb.status_code == 200
+    assert rb.json()["model_version"] == "prev-0"
+    hist = client.get("/v1/history").json()
+    assert hist["count"] >= 1
