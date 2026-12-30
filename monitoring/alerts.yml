@@ -7,7 +7,14 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Feature PSI is above the retrain threshold"
+          summary: "Mean feature PSI is above the retrain threshold"
+      - alert: HighSingleFeatureDrift
+        expr: mlops_drift_max_psi > 0.30
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "At least one feature has severe PSI drift (>0.30)"
       - alert: HighScoreDrift
         expr: mlops_score_psi > 0.25
         for: 2m
@@ -15,6 +22,20 @@ groups:
           severity: warning
         annotations:
           summary: "Prediction score distribution drifted"
+      - alert: ConceptDriftDetected
+        expr: mlops_live_brier > 0.25
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Live Brier score exceeded 0.25 on delayed ground-truth labels"
+      - alert: ShadowDivergenceHigh
+        expr: histogram_quantile(0.95, sum(rate(mlops_shadow_score_diff_bucket[5m])) by (le)) > 0.25
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Shadow challenger diverges significantly from champion scores (p95 > 0.25)"
       - alert: HighScoreLatency
         expr: histogram_quantile(0.95, sum(rate(mlops_score_latency_seconds_bucket[5m])) by (le)) > 0.25
         for: 3m
@@ -22,6 +43,13 @@ groups:
           severity: warning
         annotations:
           summary: "Scoring p95 latency is above 250ms"
+      - alert: CircuitBreakerOpen
+        expr: mlops_circuit_breaker_state == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Stream processor circuit breaker to serving API is OPEN"
       - alert: DataQualityRejectSpike
         expr: increase(mlops_dq_rejects_total[5m]) > 20
         for: 1m
@@ -29,3 +57,10 @@ groups:
           severity: warning
         annotations:
           summary: "Stream processor is rejecting a burst of invalid events"
+      - alert: ChallengerRejectedSpike
+        expr: increase(mlops_challenger_rejected_total[1h]) >= 3
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Multiple challenger models failed promotion gates in the past hour"
